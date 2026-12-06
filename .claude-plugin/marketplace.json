@@ -1,0 +1,21 @@
+{
+  "name": "an-agents-skill",
+  "owner": {
+    "name": "than.an"
+  },
+  "description": "An's Claude Code plugins and skills marketplace",
+  "plugins": [
+    {
+      "name": "loaded-skills",
+      "source": "./plugins/loaded-skills",
+      "description": "Show skills loaded into the session in a native sidebar pane",
+      "version": "0.1.0"
+    },
+    {
+      "name": "markdown-colors",
+      "source": "./plugins/markdown-colors",
+      "description": "Color simple assistant Markdown with the markdown-colorize palette",
+      "version": "0.1.0"
+    }
+  ]
+}
