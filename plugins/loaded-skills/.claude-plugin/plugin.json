@@ -1,0 +1,7 @@
+{
+  "name": "loaded-skills",
+  "version": "0.1.0",
+  "description": "Show skills loaded into the session in a sidebar pane",
+  "types": "./types/index.d.ts",
+  "license": "MIT"
+}
