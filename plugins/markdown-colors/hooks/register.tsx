@@ -130,11 +130,28 @@ function parseInlineText(source: string, heading = 0, allowLinks = false): Line 
     }
 
     if (allowLinks && ch === '[') {
-      const linkMatch = /^\[([^\[\]]+)\]\(((?:https?:\/\/|file:\/\/)[^\s)]+)\)/.exec(source.slice(i))
-      if (!linkMatch) return null
-      const url = linkMatch[2]!
+      const openMatch = /^\[([^\[\]]+)\]\(/.exec(source.slice(i))
+      if (!openMatch) return null
+      const urlStart = i + openMatch[0].length
+      let depth = 1
+      let urlEnd = -1
+      for (let k = urlStart; k < source.length; k++) {
+        const u = source[k]!
+        if (/[\s\x00-\x1f\x7f\\<>]/.test(u)) return null
+        if (u === '(') depth++
+        else if (u === ')') {
+          depth--
+          if (depth === 0) {
+            urlEnd = k
+            break
+          }
+        }
+      }
+      if (urlEnd === -1) return null
+      const url = source.slice(urlStart, urlEnd)
+      if (!/^(?:https?:\/\/|file:\/\/).+$/.test(url)) return null
       if (/^file:\/\//i.test(url) && !/^file:\/\/(?:localhost)?\/(?!\/)/i.test(url)) return null
-      const labelParsed = parseInlineText(linkMatch[1]!, 0, false)
+      const labelParsed = parseInlineText(openMatch[1]!, 0, false)
       if (!labelParsed) return null
       if (i > start) spans.push({ text: source.slice(start, i), bold: isBold(), italic: isItalic() })
       for (const ls of labelParsed.spans) {
@@ -146,7 +163,7 @@ function parseInlineText(source: string, heading = 0, allowLinks = false): Line 
           isLink: true,
         })
       }
-      i += linkMatch[0].length
+      i = urlEnd + 1
       start = i
       continue
     }

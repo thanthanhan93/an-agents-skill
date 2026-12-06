@@ -242,6 +242,34 @@ test('table handles Vietnamese NFC/NFD, CJK widths, first-reply 2-column prefix 
   await ui.unmount()
 })
 
+test('preserves nested parentheses in table cell link URLs and delegates unbalanced URLs', async ($, on) => {
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>native</Text> })
+
+  const wikiTable = [
+    '| Topic | Link |',
+    '| --- | --- |',
+    '| Wiki | [x](https://en.wikipedia.org/wiki/Foo_(bar)) |',
+    '| Deep | [nested](https://example.com/a_(b_(c))) (ok) |',
+  ].join('\n')
+
+  const ui = await $.ui.mount(input(wikiTable))
+  const links = await ui.findAll({ type: 'Link' })
+  expect(links.map(l => l.props.href)).toEqual([
+    'https://en.wikipedia.org/wiki/Foo_(bar)',
+    'https://example.com/a_(b_(c))',
+  ])
+  const texts = await ui.findAll({ type: 'Text' })
+  expect(texts.find(el => el.text === 'x' && el.props.color !== undefined)?.props).toMatchObject({ color: '#7c9cff', underline: true })
+  expect(texts.find(el => el.text === ')')).toBeUndefined()
+  expect(texts.find(el => el.text === ' (ok)')?.text).toBe(' (ok)')
+  await ui.unmount()
+
+  const unbalanced = '| A |\n| --- |\n| [broken](https://example.com/foo_(bar) |'
+  const fallback = await $.ui.mount(input(unbalanced))
+  expect((await fallback.find({ type: 'Text', text: /native/ }))?.text).toBe('native')
+  await fallback.unmount()
+})
+
 test('preserves cross-block link definitions and footnotes via full delegation', async ($, on) => {
   on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>native</Text> })
   for (const text of [
