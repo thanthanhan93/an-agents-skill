@@ -2,12 +2,28 @@ import type { Register } from 'claude-code'
 
 const headings = ['#ff6b8b', '#ff9a4d', '#ffd24d', '#9be564', '#4dd6f0', '#b78bff']
 const boldColor = '#ffbf69'
+const listBoldColor = '#ffe0b2'
 const italicColor = '#b78bff'
+const listItalicColor = '#d8c2ff'
+const strikeColor = '#94a3b8'
+const listStrikeColor = '#cbd5e1'
+const taskCheckedColor = '#9be564'
+const taskUncheckedColor = '#ff6b8b'
 const codeColor = '#5eead4'
 const pathColor = '#7c9cff'
 const tableHeaderColor = '#4dd6f0'
 
-type Span = { text: string, bold: boolean, italic: boolean, code?: 'code' | 'path', href?: string, isLink?: boolean }
+type Span = {
+  text: string
+  bold: boolean
+  italic: boolean
+  strike?: boolean
+  color?: string
+  code?: 'code' | 'path'
+  href?: string
+  isLink?: boolean
+  inList?: boolean
+}
 type Line = { heading: number, spans: Span[] }
 type TableData = {
   headers: Span[][]
@@ -23,6 +39,9 @@ type Block =
 
 const TABLE_SEP_RE = /^(?=.*\|)\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/
 const LIST_START_RE = /^\s{0,3}(?:[-+*]\s|\d+[.)]\s)/
+const LIST_ITEM_RE = /^(\s*(?:[-+*]|\d+[.)])\s+)(.*)$/
+const TASK_BOX_RE = /^(\[[ xX]\])((?:\s+.*)?)$/s
+const BLOCKQUOTE_PREFIX_RE = /^(\s{0,3}(?:>\s?)+)(.*)$/
 const SETEXT_RE = /^\s{0,3}(?:=+|-+)\s*$/
 const THEMATIC_RE = /^\s{0,3}(?:[-*_]\s*){3,}$/
 const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/
@@ -94,10 +113,11 @@ function parseInlineText(source: string, heading = 0, allowLinks = false): Line 
   if (heading === 0 && !allowLinks && /^\s*(?:[-+*]\s|>|\d+[.)]\s|#{1,6}\s)/.test(source)) return null
 
   const spans: Span[] = []
-  const stack: Array<{ marker: '*' | '_', count: number }> = []
+  const stack: Array<{ marker: '*' | '_' | '~~', count: number }> = []
   let start = 0
-  const isBold = () => stack.some(s => s.count >= 2)
-  const isItalic = () => stack.some(s => s.count === 1 || s.count === 3)
+  const isBold = () => stack.some(s => s.marker !== '~~' && s.count >= 2)
+  const isItalic = () => stack.some(s => s.marker !== '~~' && (s.count === 1 || s.count === 3))
+  const isStrike = () => stack.some(s => s.marker === '~~')
 
   for (let i = 0; i < source.length;) {
     const ch = source[i]!
@@ -117,13 +137,13 @@ function parseInlineText(source: string, heading = 0, allowLinks = false): Line 
         j = closeEnd
       }
       if (close === -1) return null
-      if (i > start) spans.push({ text: source.slice(start, i), bold: isBold(), italic: isItalic() })
+      if (i > start) spans.push({ text: source.slice(start, i), bold: isBold(), italic: isItalic(), strike: isStrike() })
       let content = source.slice(end, close).replace(/\r?\n/g, ' ')
       if (content.length >= 2 && content.startsWith(' ') && content.endsWith(' ') && /\S/.test(content)) {
         content = content.slice(1, -1)
       }
       const { kind, href } = classifyCode(content)
-      spans.push({ text: content, bold: isBold(), italic: isItalic(), code: kind, href })
+      spans.push({ text: content, bold: isBold(), italic: isItalic(), strike: isStrike(), code: kind, href })
       i = close + tickCount
       start = i
       continue
@@ -153,12 +173,13 @@ function parseInlineText(source: string, heading = 0, allowLinks = false): Line 
       if (/^file:\/\//i.test(url) && !/^file:\/\/(?:localhost)?\/(?!\/)/i.test(url)) return null
       const labelParsed = parseInlineText(openMatch[1]!, 0, false)
       if (!labelParsed) return null
-      if (i > start) spans.push({ text: source.slice(start, i), bold: isBold(), italic: isItalic() })
+      if (i > start) spans.push({ text: source.slice(start, i), bold: isBold(), italic: isItalic(), strike: isStrike() })
       for (const ls of labelParsed.spans) {
         spans.push({
           ...ls,
           bold: isBold() || ls.bold,
           italic: isItalic() || ls.italic,
+          strike: isStrike() || ls.strike,
           href: url,
           isLink: true,
         })
@@ -168,7 +189,27 @@ function parseInlineText(source: string, heading = 0, allowLinks = false): Line 
       continue
     }
 
-    if (/[\[\]\\<>~!&]/.test(ch) || (!allowLinks && ch === '|')) return null
+    if (/[\[\]\\<>!&]/.test(ch) || (!allowLinks && ch === '|')) return null
+    if (ch === '~') {
+      let end = i
+      while (source[end] === '~') end++
+      const count = end - i
+      if (count !== 2) return null
+      const beforeSpace = i === 0 || /\s/.test(source[i - 1]!)
+      const afterSpace = end === source.length || /\s/.test(source[end]!)
+      if (beforeSpace && afterSpace) return null
+      if (i > start) spans.push({ text: source.slice(start, i), bold: isBold(), italic: isItalic(), strike: isStrike() })
+      const canClose = !beforeSpace && stack.length > 0 && stack[stack.length - 1]!.marker === '~~'
+      if (canClose) {
+        stack.pop()
+      } else {
+        if (afterSpace || isStrike()) return null
+        stack.push({ marker: '~~', count: 2 })
+      }
+      i = end
+      start = end
+      continue
+    }
     if (ch !== '*' && ch !== '_') { i++; continue }
     const marker = ch
     let end = i
@@ -183,7 +224,7 @@ function parseInlineText(source: string, heading = 0, allowLinks = false): Line 
       continue
     }
 
-    if (i > start) spans.push({ text: source.slice(start, i), bold: isBold(), italic: isItalic() })
+    if (i > start) spans.push({ text: source.slice(start, i), bold: isBold(), italic: isItalic(), strike: isStrike() })
 
     const canClose = !beforeSpace && stack.length > 0 && stack[stack.length - 1]!.marker === marker
     if (canClose) {
@@ -373,6 +414,109 @@ function parseTable(lines: string[], maxColumns?: number): TableData | null {
   return { headers, rows, alignments: validAlignments, colWidths }
 }
 
+function parseListItemSpans(prefix: string, bodyText: string): Span[] | null {
+  const taskMatch = TASK_BOX_RE.exec(bodyText)
+  if (taskMatch) {
+    const box = taskMatch[1]!
+    const parsed = parseInlineText(taskMatch[2] ?? '')
+    if (!parsed) return null
+    const boxColor = box === '[ ]' ? taskUncheckedColor : taskCheckedColor
+    return [
+      { text: prefix, bold: false, italic: false },
+      { text: box, bold: false, italic: false, color: boxColor },
+      ...parsed.spans.map(s => ({ ...s, inList: true })),
+    ]
+  }
+  const parsed = parseInlineText(bodyText)
+  if (!parsed) return null
+  return [{ text: prefix, bold: false, italic: false }, ...parsed.spans.map(s => ({ ...s, inList: true }))]
+}
+
+function parseListBlock(blockLines: string[]): Block[] | null {
+  const blocks: Block[] = []
+  let currentPrefix: string | null = null
+  let currentBody: string[] = []
+
+  const flushItem = (): boolean => {
+    if (currentPrefix === null) return true
+    const spans = parseListItemSpans(currentPrefix, currentBody.join('\n'))
+    if (!spans) return false
+    blocks.push({ kind: 'custom', line: { heading: 0, spans } })
+    currentPrefix = null
+    currentBody = []
+    return true
+  }
+
+  for (const raw of blockLines) {
+    if (raw.trim() === '') {
+      if (!flushItem()) return null
+      blocks.push({ kind: 'blank' })
+      continue
+    }
+    if (
+      FENCE_RE.test(raw) ||
+      INDENTED_FENCE_RE.test(raw) ||
+      HTML_START_RE.test(raw) ||
+      /^\s*(?:>|#{1,6}\s)/.test(raw) ||
+      THEMATIC_RE.test(raw) ||
+      SETEXT_RE.test(raw) ||
+      TABLE_SEP_RE.test(raw)
+    ) {
+      return null
+    }
+    const match = LIST_ITEM_RE.exec(raw)
+    if (match) {
+      if (!flushItem()) return null
+      currentPrefix = match[1]!
+      currentBody = [match[2]!]
+      continue
+    }
+    if (currentPrefix === null) return null
+    currentBody.push(raw)
+  }
+
+  if (!flushItem()) return null
+  return blocks.length > 0 ? blocks : null
+}
+
+function parseBlockquoteBlock(blockLines: string[]): Block[] | null {
+  const blocks: Block[] = []
+  for (const raw of blockLines) {
+    const match = BLOCKQUOTE_PREFIX_RE.exec(raw)
+    if (!match) return null
+    const prefix = match[1]!
+    const content = match[2]!
+    if (content.trim() === '') {
+      blocks.push({ kind: 'custom', line: { heading: 0, spans: [{ text: prefix, bold: false, italic: false }] } })
+      continue
+    }
+    if (
+      FENCE_RE.test(content) ||
+      HTML_START_RE.test(content) ||
+      /^(?: {4}|\t)/.test(content) ||
+      /^\s*#{1,6}\s/.test(content) ||
+      THEMATIC_RE.test(content) ||
+      SETEXT_RE.test(content) ||
+      TABLE_SEP_RE.test(content)
+    ) {
+      return null
+    }
+    const listMatch = LIST_ITEM_RE.exec(content)
+    const innerSpans = listMatch
+      ? parseListItemSpans(listMatch[1]!, listMatch[2]!)
+      : parseInlineText(content)?.spans ?? null
+    if (!innerSpans) return null
+    blocks.push({
+      kind: 'custom',
+      line: {
+        heading: 0,
+        spans: [{ text: prefix, bold: false, italic: false }, ...innerSpans],
+      },
+    })
+  }
+  return blocks.length > 0 ? blocks : null
+}
+
 // Split a message into custom-colored lines, tables, and native <Markdown> blocks.
 // Returns null when the whole message should delegate to next(e).
 function parseBlocks(text: string, maxColumns?: number): Block[] | null {
@@ -434,7 +578,12 @@ function parseBlocks(text: string, maxColumns?: number): Block[] | null {
         blockLines.push(cur)
         i++
       }
-      rawBlocks.push({ kind: 'native', lines: blockLines })
+      const parsedQuote = parseBlockquoteBlock(blockLines)
+      if (parsedQuote) {
+        rawBlocks.push(...parsedQuote)
+      } else {
+        rawBlocks.push({ kind: 'native', lines: blockLines })
+      }
       continue
     }
 
@@ -481,7 +630,12 @@ function parseBlocks(text: string, maxColumns?: number): Block[] | null {
         blockLines.push(cur)
         i++
       }
-      rawBlocks.push({ kind: 'native', lines: blockLines })
+      const parsedList = parseListBlock(blockLines)
+      if (parsedList) {
+        rawBlocks.push(...parsedList)
+      } else {
+        rawBlocks.push({ kind: 'native', lines: blockLines })
+      }
       continue
     }
 
@@ -614,6 +768,16 @@ function parseBlocks(text: string, maxColumns?: number): Block[] | null {
   return merged
 }
 
+function spanColor(span: Span): string | undefined {
+  if (span.color) return span.color
+  if (span.code === 'path' || span.isLink) return pathColor
+  if (span.code === 'code') return codeColor
+  if (span.italic) return span.inList ? listItalicColor : italicColor
+  if (span.bold) return span.inList ? listBoldColor : boldColor
+  if (span.strike) return span.inList ? listStrikeColor : strikeColor
+  return undefined
+}
+
 export const register: Register = on => {
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (e.surface !== 'terminal' || e.props.isSummary) return next(e)
@@ -644,23 +808,14 @@ export const register: Register = on => {
                 <Text key={`${rowKey}-c${colIdx}`}>
                   {leftPad > 0 ? ' '.repeat(leftPad) : null}
                   {spans.map((span, spIdx) => {
-                    const color = isHeader
-                      ? tableHeaderColor
-                      : span.code === 'path' || span.isLink
-                        ? pathColor
-                        : span.code === 'code'
-                          ? codeColor
-                          : span.italic
-                            ? italicColor
-                            : span.bold
-                              ? boldColor
-                              : undefined
+                    const color = isHeader ? tableHeaderColor : spanColor(span)
                     const node = (
                       <Text
                         key={`${rowKey}-c${colIdx}-s${spIdx}`}
                         color={color}
                         bold={isHeader || span.bold || undefined}
                         italic={span.italic || undefined}
+                        strikethrough={span.strike || undefined}
                         underline={span.isLink || undefined}
                       >
                         {span.text}
@@ -708,22 +863,14 @@ export const register: Register = on => {
               {line.spans.length === 0
                 ? ' '
                 : line.spans.map((span, spanIdx) => {
-                    const color =
-                      span.code === 'path'
-                        ? pathColor
-                        : span.code === 'code'
-                          ? codeColor
-                          : span.italic
-                            ? italicColor
-                            : span.bold
-                              ? boldColor
-                              : undefined
+                    const color = spanColor(span)
                     const node = (
                       <Text
                         key={`span-${blockIdx}-${spanIdx}`}
                         color={color}
                         bold={span.bold || undefined}
                         italic={span.italic || undefined}
+                        strikethrough={span.strike || undefined}
                       >
                         {span.text}
                       </Text>

@@ -134,7 +134,9 @@ test('renders mixed messages with colored headings/emphasis and native Markdown 
 
   const mds = await ui.findAll({ type: 'Markdown' })
   const mdText = mds.map(m => m.text).join('\n\n')
-  expect(mdText).toContain('- item one')
+  expect(texts.find(el => el.text === '- ')?.text).toBe('- ')
+  expect(texts.find(el => el.text === 'item one')?.text).toBe('item one')
+  expect(texts.find(el => el.text === 'code' && el.props.color !== undefined)?.props).toMatchObject({ color: '#5eead4' })
   expect(mdText).toContain('```ts')
   expect(mdText).toContain('[docs](https://example.com)')
   expect(texts.find(el => el.text === 'A' && el.props.color !== undefined)?.props).toMatchObject({ color: '#4dd6f0', bold: true })
@@ -427,8 +429,11 @@ test('handles fenced code inside lists and blockquotes adjacent to headings or f
   const ui2 = await $.ui.mount(input(quoteAdj))
   const texts2 = await ui2.findAll({ type: 'Text' })
   expect(texts2.find(el => el.text === 'Adjacent heading')?.props).toMatchObject({ color: '#ff6b8b', bold: true })
+  expect(texts2.some(el => el.text === '> ')).toBe(true)
+  expect(texts2.find(el => el.text === 'quote')?.text).toBe('quote')
+  expect(texts2.find(el => el.text === 'quote 2')?.text).toBe('quote 2')
   const mds2 = await ui2.findAll({ type: 'Markdown' })
-  expect(mds2.map(m => m.text)).toEqual(['> quote', '> quote 2\n```js\nx\n```'])
+  expect(mds2.map(m => m.text)).toEqual(['```js\nx\n```'])
   await ui2.unmount()
 
   const spacedThematic = [
@@ -475,14 +480,175 @@ test('keeps multiline HTML comments and blocks intact across blank lines', async
   await ui.unmount()
 })
 
+test('colors bold and italic text in ordered and unordered lists while preserving list formatting', async ($, on) => {
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>native</Text> })
+
+  const listMsg = [
+    '- **bold dash** and *italic dash*',
+    '* ***both star***',
+    '+ plain plus with `code`',
+    '1. **first** ordered',
+    '2) *second* ordered',
+    '  - **nested** child',
+    '    10. _deep_ child',
+    '',
+    '- **multiline',
+    '  bold** item',
+  ].join('\n')
+
+  const ui = await $.ui.mount(input(listMsg, { isFirstOfReply: false }))
+  const texts = await ui.findAll({ type: 'Text' })
+
+  for (const marker of ['- ', '* ', '+ ', '1. ', '2) ', '  - ', '    10. ']) {
+    expect(texts.some(el => el.text === marker)).toBe(true)
+  }
+  expect(texts.find(el => el.text === 'bold dash')?.props).toMatchObject({ color: '#ffe0b2', bold: true })
+  expect(texts.find(el => el.text === 'italic dash')?.props).toMatchObject({ color: '#d8c2ff', italic: true })
+  expect(texts.find(el => el.text === 'both star')?.props).toMatchObject({ color: '#d8c2ff', bold: true, italic: true })
+  expect(texts.find(el => el.text === 'code' && el.props.color !== undefined)?.props).toMatchObject({ color: '#5eead4' })
+  expect(texts.find(el => el.text === 'first')?.props).toMatchObject({ color: '#ffe0b2', bold: true })
+  expect(texts.find(el => el.text === 'second')?.props).toMatchObject({ color: '#d8c2ff', italic: true })
+  expect(texts.find(el => el.text === 'nested')?.props).toMatchObject({ color: '#ffe0b2', bold: true })
+  expect(texts.find(el => el.text === 'deep')?.props).toMatchObject({ color: '#d8c2ff', italic: true })
+  expect(texts.find(el => el.text === 'multiline\n  bold')?.props).toMatchObject({ color: '#ffe0b2', bold: true })
+  expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
+  await ui.unmount()
+
+  // Lists with unsupported constructs (links, invalid task markers, unbalanced emphasis) delegate as a whole block.
+  for (const fallbackList of [
+    '1. **bold**\n2. [link](https://example.com)',
+    '- [foo] todo with **bold**',
+    '- [x]no-space',
+    '- **unfinished',
+  ]) {
+    const fb = await $.ui.mount(input(fallbackList))
+    expect((await fb.find({ type: 'Text', text: /native/ }))?.text).toBe('native')
+    await fb.unmount()
+  }
+})
+
+test('colors standalone strikethrough and delegates unsafe tilde syntax', async ($, on) => {
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>native</Text> })
+
+  const ui = await $.ui.mount(input('~~strike~~ and ~~**bold strike**~~ and ~~*italic strike*~~', { isFirstOfReply: false }))
+  const texts = await ui.findAll({ type: 'Text' })
+  expect(texts.find(el => el.text === 'strike')?.props).toMatchObject({ color: '#94a3b8', strikethrough: true })
+  expect(texts.find(el => el.text === 'bold strike')?.props).toMatchObject({ color: '#ffbf69', bold: true, strikethrough: true })
+  expect(texts.find(el => el.text === 'italic strike')?.props).toMatchObject({ color: '#b78bff', italic: true, strikethrough: true })
+  await ui.unmount()
+
+  for (const fallback of [
+    '~~unclosed',
+    '~single~',
+    '~~~triple~~~',
+    '~~a *b~~ c*',
+  ]) {
+    const fb = await $.ui.mount(input(fallback))
+    expect((await fb.find({ type: 'Text', text: /native/ }))?.text).toBe('native')
+    await fb.unmount()
+  }
+})
+
+test('colors strikethrough in ordered and unordered lists', async ($) => {
+  const listMsg = [
+    '- ~~deleted dash~~ and **bold**',
+    '1. ~~deleted ordered~~ and *italic*',
+  ].join('\n')
+
+  const ui = await $.ui.mount(input(listMsg, { isFirstOfReply: false }))
+  const texts = await ui.findAll({ type: 'Text' })
+  expect(texts.some(el => el.text === '- ')).toBe(true)
+  expect(texts.some(el => el.text === '1. ')).toBe(true)
+  expect(texts.find(el => el.text === 'deleted dash')?.props).toMatchObject({ color: '#cbd5e1', strikethrough: true })
+  expect(texts.find(el => el.text === 'bold')?.props).toMatchObject({ color: '#ffe0b2', bold: true })
+  expect(texts.find(el => el.text === 'deleted ordered')?.props).toMatchObject({ color: '#cbd5e1', strikethrough: true })
+  expect(texts.find(el => el.text === 'italic')?.props).toMatchObject({ color: '#d8c2ff', italic: true })
+  await ui.unmount()
+})
+
+test('colors task list checkboxes green/red and emphasis/strikethrough while preserving layout', async ($, on) => {
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>native</Text> })
+
+  const tasks = [
+    '- [ ] **unchecked bold** item',
+    '- [x] *checked italic* item',
+    '1. [X] ~~checked strike~~ item',
+    '  * [ ] `code` task',
+  ].join('\n')
+
+  const ui = await $.ui.mount(input(tasks, { isFirstOfReply: false }))
+  const texts = await ui.findAll({ type: 'Text' })
+  expect(texts.some(el => el.text === '- ')).toBe(true)
+  expect(texts.some(el => el.text === '1. ')).toBe(true)
+  expect(texts.some(el => el.text === '  * ')).toBe(true)
+
+  const uncheckedBoxes = texts.filter(el => el.text === '[ ]')
+  expect(uncheckedBoxes).toHaveLength(2)
+  for (const box of uncheckedBoxes) {
+    expect(box.props).toMatchObject({ color: '#ff6b8b' })
+  }
+  expect(texts.find(el => el.text === '[x]')?.props).toMatchObject({ color: '#9be564' })
+  expect(texts.find(el => el.text === '[X]')?.props).toMatchObject({ color: '#9be564' })
+
+  expect(texts.find(el => el.text === 'unchecked bold')?.props).toMatchObject({ color: '#ffe0b2', bold: true })
+  expect(texts.find(el => el.text === 'checked italic')?.props).toMatchObject({ color: '#d8c2ff', italic: true })
+  expect(texts.find(el => el.text === 'checked strike')?.props).toMatchObject({ color: '#cbd5e1', strikethrough: true })
+  expect(texts.find(el => el.text === 'code' && el.props.color !== undefined)?.props).toMatchObject({ color: '#5eead4' })
+  expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
+  await ui.unmount()
+
+  for (const fallbackTask of [
+    '- [ ] [link](https://example.com)',
+    '- [ ] ~~unclosed',
+  ]) {
+    const fb = await $.ui.mount(input(fallbackTask))
+    expect((await fb.find({ type: 'Text', text: /native/ }))?.text).toBe('native')
+    await fb.unmount()
+  }
+})
+
+test('colors bold, italic, strikethrough, and task items in blockquotes with native fallback for unsafe syntax', async ($, on) => {
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>native</Text> })
+
+  const quote = [
+    '> **bold quote** and *italic quote* and ~~strike quote~~',
+    '>> nested **bold**',
+    '> - [x] quoted **done**',
+    '> - [ ] quoted *todo*',
+  ].join('\n')
+
+  const ui = await $.ui.mount(input(quote, { isFirstOfReply: false }))
+  const texts = await ui.findAll({ type: 'Text' })
+  expect(texts.some(el => el.text === '> ')).toBe(true)
+  expect(texts.some(el => el.text === '>> ')).toBe(true)
+  expect(texts.some(el => el.text === '- ')).toBe(true)
+  expect(texts.find(el => el.text === 'bold quote')?.props).toMatchObject({ color: '#ffbf69', bold: true })
+  expect(texts.find(el => el.text === 'italic quote')?.props).toMatchObject({ color: '#b78bff', italic: true })
+  expect(texts.find(el => el.text === 'strike quote')?.props).toMatchObject({ color: '#94a3b8', strikethrough: true })
+  expect(texts.find(el => el.text === 'bold')?.props).toMatchObject({ color: '#ffbf69', bold: true })
+  expect(texts.find(el => el.text === '[x]')?.props).toMatchObject({ color: '#9be564' })
+  expect(texts.find(el => el.text === 'done')?.props).toMatchObject({ color: '#ffe0b2', bold: true })
+  expect(texts.find(el => el.text === '[ ]')?.props).toMatchObject({ color: '#ff6b8b' })
+  expect(texts.find(el => el.text === 'todo')?.props).toMatchObject({ color: '#d8c2ff', italic: true })
+  expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
+  await ui.unmount()
+
+  for (const fallbackQuote of [
+    '> [link](https://example.com)',
+    '>     indented code',
+    '> **unfinished',
+    '> # Quoted heading',
+  ]) {
+    const fb = await $.ui.mount(input(fallbackQuote))
+    expect((await fb.find({ type: 'Text', text: /native/ }))?.text).toBe('native')
+    await fb.unmount()
+  }
+})
+
 test('unsupported constructs delegate to native rendering', async ($, on) => {
   on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>native</Text> })
   const unsupported = [
-    '- item',
-    '* item',
-    '+ item',
-    '1. item',
-    '> quote',
+    '> [link](https://example.com)',
     '    indented code',
     '\ttabbed code',
     'Heading\n==',
@@ -496,4 +662,48 @@ test('unsupported constructs delegate to native rendering', async ($, on) => {
     expect((await ui.find({ type: 'Text', text: /native/ }))?.text).toBe('native')
     await ui.unmount()
   }
+})
+
+test('uses lighter distinct colors for bold, italic, and strikethrough inside lists than outside lists', async ($) => {
+  const doc = [
+    '**para bold** *para italic* ~~para strike~~',
+    '',
+    '- **ul bold** *ul italic* ~~ul strike~~',
+    '1. **ol bold** *ol italic* ~~ol strike~~',
+    '- [ ] **task bold**',
+    '- [x] *task italic* ~~task strike~~',
+  ].join('\n')
+
+  const ui = await $.ui.mount(input(doc, { isFirstOfReply: false }))
+  const texts = await ui.findAll({ type: 'Text' })
+
+  const paraBold = texts.find(el => el.text === 'para bold')
+  const paraItalic = texts.find(el => el.text === 'para italic')
+  const paraStrike = texts.find(el => el.text === 'para strike')
+
+  expect(paraBold?.props).toMatchObject({ color: '#ffbf69', bold: true })
+  expect(paraItalic?.props).toMatchObject({ color: '#b78bff', italic: true })
+  expect(paraStrike?.props).toMatchObject({ color: '#94a3b8', strikethrough: true })
+
+  for (const label of ['ul bold', 'ol bold', 'task bold']) {
+    const el = texts.find(t => t.text === label)
+    expect(el?.props).toMatchObject({ color: '#ffe0b2', bold: true })
+    expect(el?.props.color).not.toBe(paraBold?.props.color)
+  }
+
+  for (const label of ['ul italic', 'ol italic', 'task italic']) {
+    const el = texts.find(t => t.text === label)
+    expect(el?.props).toMatchObject({ color: '#d8c2ff', italic: true })
+    expect(el?.props.color).not.toBe(paraItalic?.props.color)
+  }
+
+  for (const label of ['ul strike', 'ol strike', 'task strike']) {
+    const el = texts.find(t => t.text === label)
+    expect(el?.props).toMatchObject({ color: '#cbd5e1', strikethrough: true })
+    expect(el?.props.color).not.toBe(paraStrike?.props.color)
+  }
+
+  expect(texts.find(el => el.text === '[ ]')?.props).toMatchObject({ color: '#ff6b8b' })
+  expect(texts.find(el => el.text === '[x]')?.props).toMatchObject({ color: '#9be564' })
+  await ui.unmount()
 })
