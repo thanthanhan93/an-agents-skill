@@ -2,8 +2,11 @@ import type { Register } from 'claude-code'
 
 const headings = ['#ff6b8b', '#ff9a4d', '#ffd24d', '#9be564', '#4dd6f0', '#b78bff']
 const boldColor = '#ffbf69'
+const listBoldColor = '#ffe0b2'
 const italicColor = '#b78bff'
+const listItalicColor = '#d8c2ff'
 const strikeColor = '#94a3b8'
+const listStrikeColor = '#cbd5e1'
 const taskCheckedColor = '#9be564'
 const taskUncheckedColor = '#ff6b8b'
 const codeColor = '#5eead4'
@@ -19,6 +22,7 @@ type Span = {
   code?: 'code' | 'path'
   href?: string
   isLink?: boolean
+  inList?: boolean
 }
 type Line = { heading: number, spans: Span[] }
 type TableData = {
@@ -420,12 +424,12 @@ function parseListItemSpans(prefix: string, bodyText: string): Span[] | null {
     return [
       { text: prefix, bold: false, italic: false },
       { text: box, bold: false, italic: false, color: boxColor },
-      ...parsed.spans,
+      ...parsed.spans.map(s => ({ ...s, inList: true })),
     ]
   }
   const parsed = parseInlineText(bodyText)
   if (!parsed) return null
-  return [{ text: prefix, bold: false, italic: false }, ...parsed.spans]
+  return [{ text: prefix, bold: false, italic: false }, ...parsed.spans.map(s => ({ ...s, inList: true }))]
 }
 
 function parseListBlock(blockLines: string[]): Block[] | null {
@@ -768,9 +772,9 @@ function spanColor(span: Span): string | undefined {
   if (span.color) return span.color
   if (span.code === 'path' || span.isLink) return pathColor
   if (span.code === 'code') return codeColor
-  if (span.italic) return italicColor
-  if (span.bold) return boldColor
-  if (span.strike) return strikeColor
+  if (span.italic) return span.inList ? listItalicColor : italicColor
+  if (span.bold) return span.inList ? listBoldColor : boldColor
+  if (span.strike) return span.inList ? listStrikeColor : strikeColor
   return undefined
 }
 

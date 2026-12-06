@@ -502,15 +502,15 @@ test('colors bold and italic text in ordered and unordered lists while preservin
   for (const marker of ['- ', '* ', '+ ', '1. ', '2) ', '  - ', '    10. ']) {
     expect(texts.some(el => el.text === marker)).toBe(true)
   }
-  expect(texts.find(el => el.text === 'bold dash')?.props).toMatchObject({ color: '#ffbf69', bold: true })
-  expect(texts.find(el => el.text === 'italic dash')?.props).toMatchObject({ color: '#b78bff', italic: true })
-  expect(texts.find(el => el.text === 'both star')?.props).toMatchObject({ color: '#b78bff', bold: true, italic: true })
+  expect(texts.find(el => el.text === 'bold dash')?.props).toMatchObject({ color: '#ffe0b2', bold: true })
+  expect(texts.find(el => el.text === 'italic dash')?.props).toMatchObject({ color: '#d8c2ff', italic: true })
+  expect(texts.find(el => el.text === 'both star')?.props).toMatchObject({ color: '#d8c2ff', bold: true, italic: true })
   expect(texts.find(el => el.text === 'code' && el.props.color !== undefined)?.props).toMatchObject({ color: '#5eead4' })
-  expect(texts.find(el => el.text === 'first')?.props).toMatchObject({ color: '#ffbf69', bold: true })
-  expect(texts.find(el => el.text === 'second')?.props).toMatchObject({ color: '#b78bff', italic: true })
-  expect(texts.find(el => el.text === 'nested')?.props).toMatchObject({ color: '#ffbf69', bold: true })
-  expect(texts.find(el => el.text === 'deep')?.props).toMatchObject({ color: '#b78bff', italic: true })
-  expect(texts.find(el => el.text === 'multiline\n  bold')?.props).toMatchObject({ color: '#ffbf69', bold: true })
+  expect(texts.find(el => el.text === 'first')?.props).toMatchObject({ color: '#ffe0b2', bold: true })
+  expect(texts.find(el => el.text === 'second')?.props).toMatchObject({ color: '#d8c2ff', italic: true })
+  expect(texts.find(el => el.text === 'nested')?.props).toMatchObject({ color: '#ffe0b2', bold: true })
+  expect(texts.find(el => el.text === 'deep')?.props).toMatchObject({ color: '#d8c2ff', italic: true })
+  expect(texts.find(el => el.text === 'multiline\n  bold')?.props).toMatchObject({ color: '#ffe0b2', bold: true })
   expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
   await ui.unmount()
 
@@ -559,10 +559,10 @@ test('colors strikethrough in ordered and unordered lists', async ($) => {
   const texts = await ui.findAll({ type: 'Text' })
   expect(texts.some(el => el.text === '- ')).toBe(true)
   expect(texts.some(el => el.text === '1. ')).toBe(true)
-  expect(texts.find(el => el.text === 'deleted dash')?.props).toMatchObject({ color: '#94a3b8', strikethrough: true })
-  expect(texts.find(el => el.text === 'bold')?.props).toMatchObject({ color: '#ffbf69', bold: true })
-  expect(texts.find(el => el.text === 'deleted ordered')?.props).toMatchObject({ color: '#94a3b8', strikethrough: true })
-  expect(texts.find(el => el.text === 'italic')?.props).toMatchObject({ color: '#b78bff', italic: true })
+  expect(texts.find(el => el.text === 'deleted dash')?.props).toMatchObject({ color: '#cbd5e1', strikethrough: true })
+  expect(texts.find(el => el.text === 'bold')?.props).toMatchObject({ color: '#ffe0b2', bold: true })
+  expect(texts.find(el => el.text === 'deleted ordered')?.props).toMatchObject({ color: '#cbd5e1', strikethrough: true })
+  expect(texts.find(el => el.text === 'italic')?.props).toMatchObject({ color: '#d8c2ff', italic: true })
   await ui.unmount()
 })
 
@@ -590,9 +590,9 @@ test('colors task list checkboxes green/red and emphasis/strikethrough while pre
   expect(texts.find(el => el.text === '[x]')?.props).toMatchObject({ color: '#9be564' })
   expect(texts.find(el => el.text === '[X]')?.props).toMatchObject({ color: '#9be564' })
 
-  expect(texts.find(el => el.text === 'unchecked bold')?.props).toMatchObject({ color: '#ffbf69', bold: true })
-  expect(texts.find(el => el.text === 'checked italic')?.props).toMatchObject({ color: '#b78bff', italic: true })
-  expect(texts.find(el => el.text === 'checked strike')?.props).toMatchObject({ color: '#94a3b8', strikethrough: true })
+  expect(texts.find(el => el.text === 'unchecked bold')?.props).toMatchObject({ color: '#ffe0b2', bold: true })
+  expect(texts.find(el => el.text === 'checked italic')?.props).toMatchObject({ color: '#d8c2ff', italic: true })
+  expect(texts.find(el => el.text === 'checked strike')?.props).toMatchObject({ color: '#cbd5e1', strikethrough: true })
   expect(texts.find(el => el.text === 'code' && el.props.color !== undefined)?.props).toMatchObject({ color: '#5eead4' })
   expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
   await ui.unmount()
@@ -627,9 +627,9 @@ test('colors bold, italic, strikethrough, and task items in blockquotes with nat
   expect(texts.find(el => el.text === 'strike quote')?.props).toMatchObject({ color: '#94a3b8', strikethrough: true })
   expect(texts.find(el => el.text === 'bold')?.props).toMatchObject({ color: '#ffbf69', bold: true })
   expect(texts.find(el => el.text === '[x]')?.props).toMatchObject({ color: '#9be564' })
-  expect(texts.find(el => el.text === 'done')?.props).toMatchObject({ color: '#ffbf69', bold: true })
+  expect(texts.find(el => el.text === 'done')?.props).toMatchObject({ color: '#ffe0b2', bold: true })
   expect(texts.find(el => el.text === '[ ]')?.props).toMatchObject({ color: '#ff6b8b' })
-  expect(texts.find(el => el.text === 'todo')?.props).toMatchObject({ color: '#b78bff', italic: true })
+  expect(texts.find(el => el.text === 'todo')?.props).toMatchObject({ color: '#d8c2ff', italic: true })
   expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
   await ui.unmount()
 
@@ -662,4 +662,48 @@ test('unsupported constructs delegate to native rendering', async ($, on) => {
     expect((await ui.find({ type: 'Text', text: /native/ }))?.text).toBe('native')
     await ui.unmount()
   }
+})
+
+test('uses lighter distinct colors for bold, italic, and strikethrough inside lists than outside lists', async ($) => {
+  const doc = [
+    '**para bold** *para italic* ~~para strike~~',
+    '',
+    '- **ul bold** *ul italic* ~~ul strike~~',
+    '1. **ol bold** *ol italic* ~~ol strike~~',
+    '- [ ] **task bold**',
+    '- [x] *task italic* ~~task strike~~',
+  ].join('\n')
+
+  const ui = await $.ui.mount(input(doc, { isFirstOfReply: false }))
+  const texts = await ui.findAll({ type: 'Text' })
+
+  const paraBold = texts.find(el => el.text === 'para bold')
+  const paraItalic = texts.find(el => el.text === 'para italic')
+  const paraStrike = texts.find(el => el.text === 'para strike')
+
+  expect(paraBold?.props).toMatchObject({ color: '#ffbf69', bold: true })
+  expect(paraItalic?.props).toMatchObject({ color: '#b78bff', italic: true })
+  expect(paraStrike?.props).toMatchObject({ color: '#94a3b8', strikethrough: true })
+
+  for (const label of ['ul bold', 'ol bold', 'task bold']) {
+    const el = texts.find(t => t.text === label)
+    expect(el?.props).toMatchObject({ color: '#ffe0b2', bold: true })
+    expect(el?.props.color).not.toBe(paraBold?.props.color)
+  }
+
+  for (const label of ['ul italic', 'ol italic', 'task italic']) {
+    const el = texts.find(t => t.text === label)
+    expect(el?.props).toMatchObject({ color: '#d8c2ff', italic: true })
+    expect(el?.props.color).not.toBe(paraItalic?.props.color)
+  }
+
+  for (const label of ['ul strike', 'ol strike', 'task strike']) {
+    const el = texts.find(t => t.text === label)
+    expect(el?.props).toMatchObject({ color: '#cbd5e1', strikethrough: true })
+    expect(el?.props.color).not.toBe(paraStrike?.props.color)
+  }
+
+  expect(texts.find(el => el.text === '[ ]')?.props).toMatchObject({ color: '#ff6b8b' })
+  expect(texts.find(el => el.text === '[x]')?.props).toMatchObject({ color: '#9be564' })
+  await ui.unmount()
 })
