@@ -21,7 +21,7 @@ type Block =
   | { kind: 'blank' }
   | { kind: 'native', lines: string[] }
 
-const TABLE_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/
+const TABLE_SEP_RE = /^(?=.*\|)\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/
 const LIST_START_RE = /^\s{0,3}(?:[-+*]\s|\d+[.)]\s)/
 const SETEXT_RE = /^\s{0,3}(?:=+|-+)\s*$/
 const THEMATIC_RE = /^\s{0,3}(?:[-*_]\s*){3,}$/
@@ -292,15 +292,14 @@ function splitTableRow(raw: string): string[] | null {
       continue
     }
     if (ch === '\\' && s[i + 1] === '\\') {
-      if (inTicks === 0) {
-        cur += '\\\\'
-        i += 2
-        continue
-      }
+      cur += '\\\\'
+      i += 2
+      continue
     }
-    if (inTicks === 0 && ch === '|') {
+    if (ch === '|') {
       cells.push(cur.trim())
       cur = ''
+      inTicks = 0
       i++
       continue
     }
@@ -693,7 +692,7 @@ export const register: Register = on => {
               <Box key={`table-${blockIdx}`} flexDirection="column">
                 <Text key={`t-${blockIdx}-top`} dimColor>{topBorder}</Text>
                 {renderRow(headers, `t-${blockIdx}-hdr`, true)}
-                <Text key={`t-${blockIdx}-mid`} dimColor>{midBorder}</Text>
+                {rows.length > 0 ? <Text key={`t-${blockIdx}-mid`} dimColor>{midBorder}</Text> : null}
                 {rows.map((row, rowIdx) => renderRow(row, `t-${blockIdx}-r${rowIdx}`, false))}
                 <Text key={`t-${blockIdx}-bot`} dimColor>{botBorder}</Text>
               </Box>

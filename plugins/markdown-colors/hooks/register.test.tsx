@@ -270,6 +270,64 @@ test('preserves nested parentheses in table cell link URLs and delegates unbalan
   await fallback.unmount()
 })
 
+test('splits unescaped pipes inside backticks per GFM instead of merging table cells', async ($, on) => {
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>native</Text> })
+
+  for (const pipeInTicks of [
+    '| A | B |\n| --- | --- |\n| `a | b` |',
+    '| A | B |\n| --- | --- |\n| `a | b` | c |',
+    '| `a | b` |\n| --- |\n| 1 |',
+  ]) {
+    const ui = await $.ui.mount(input(pipeInTicks))
+    expect((await ui.find({ type: 'Text', text: /native/ }))?.text).toBe('native')
+    await ui.unmount()
+  }
+})
+
+test('does not parse setext headings with escaped or backticked pipes as tables while keeping single-column GFM tables', async ($, on) => {
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>native</Text> })
+
+  for (const setext of [
+    'Foo \\| Bar\n---',
+    'Use `a | b`\n---',
+    'Use `a \\| b`\n---',
+  ]) {
+    const ui = await $.ui.mount(input(setext))
+    expect((await ui.find({ type: 'Text', text: /native/ }))?.text).toBe('native')
+    await ui.unmount()
+  }
+
+  const mixed = '# Title\n\nFoo \\| Bar\n---'
+  const mixedUi = await $.ui.mount(input(mixed))
+  expect((await mixedUi.find({ type: 'Markdown' }))?.text).toBe('Foo \\| Bar\n---')
+  expect((await mixedUi.findAll({ type: 'Text' })).find(el => el.text.startsWith('┌'))).toBeUndefined()
+  await mixedUi.unmount()
+
+  for (const singleCol of [
+    '| Col |\n| --- |\n| val |',
+    '| Col\n| ---\n| val',
+    'Col |\n--- |\nval |',
+  ]) {
+    const ui = await $.ui.mount(input(singleCol))
+    const texts = await ui.findAll({ type: 'Text' })
+    expect(texts.find(el => el.text === 'Col' && el.props.color !== undefined)?.props).toMatchObject({ color: '#4dd6f0', bold: true })
+    await ui.unmount()
+  }
+})
+
+test('omits middle border on header-only tables', async ($, on) => {
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>native</Text> })
+
+  const ui = await $.ui.mount(input('| Name | Value |\n| --- | --- |'))
+  const texts = await ui.findAll({ type: 'Text' })
+  expect(texts.find(el => el.text === 'Name' && el.props.color !== undefined)?.props).toMatchObject({ color: '#4dd6f0', bold: true })
+  expect(texts.find(el => el.text === 'Value' && el.props.color !== undefined)?.props).toMatchObject({ color: '#4dd6f0', bold: true })
+  expect(texts.find(el => el.text.startsWith('┌'))?.text).toBe('┌──────┬───────┐')
+  expect(texts.find(el => el.text.startsWith('├'))).toBeUndefined()
+  expect(texts.find(el => el.text.startsWith('└'))?.text).toBe('└──────┴───────┘')
+  await ui.unmount()
+})
+
 test('preserves cross-block link definitions and footnotes via full delegation', async ($, on) => {
   on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>native</Text> })
   for (const text of [
