@@ -23,6 +23,7 @@ type Block =
 
 const TABLE_SEP_RE = /^(?=.*\|)\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/
 const LIST_START_RE = /^\s{0,3}(?:[-+*]\s|\d+[.)]\s)/
+const LIST_ITEM_RE = /^(\s*(?:[-+*]|\d+[.)])\s+)(.*)$/
 const SETEXT_RE = /^\s{0,3}(?:=+|-+)\s*$/
 const THEMATIC_RE = /^\s{0,3}(?:[-*_]\s*){3,}$/
 const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/
@@ -373,6 +374,59 @@ function parseTable(lines: string[], maxColumns?: number): TableData | null {
   return { headers, rows, alignments: validAlignments, colWidths }
 }
 
+function parseListBlock(blockLines: string[]): Block[] | null {
+  const blocks: Block[] = []
+  let currentPrefix: string | null = null
+  let currentBody: string[] = []
+
+  const flushItem = (): boolean => {
+    if (currentPrefix === null) return true
+    const parsed = parseInlineText(currentBody.join('\n'))
+    if (!parsed) return false
+    blocks.push({
+      kind: 'custom',
+      line: {
+        heading: 0,
+        spans: [{ text: currentPrefix, bold: false, italic: false }, ...parsed.spans],
+      },
+    })
+    currentPrefix = null
+    currentBody = []
+    return true
+  }
+
+  for (const raw of blockLines) {
+    if (raw.trim() === '') {
+      if (!flushItem()) return null
+      blocks.push({ kind: 'blank' })
+      continue
+    }
+    if (
+      FENCE_RE.test(raw) ||
+      INDENTED_FENCE_RE.test(raw) ||
+      HTML_START_RE.test(raw) ||
+      /^\s*(?:>|#{1,6}\s)/.test(raw) ||
+      THEMATIC_RE.test(raw) ||
+      SETEXT_RE.test(raw) ||
+      TABLE_SEP_RE.test(raw)
+    ) {
+      return null
+    }
+    const match = LIST_ITEM_RE.exec(raw)
+    if (match) {
+      if (!flushItem()) return null
+      currentPrefix = match[1]!
+      currentBody = [match[2]!]
+      continue
+    }
+    if (currentPrefix === null) return null
+    currentBody.push(raw)
+  }
+
+  if (!flushItem()) return null
+  return blocks.length > 0 ? blocks : null
+}
+
 // Split a message into custom-colored lines, tables, and native <Markdown> blocks.
 // Returns null when the whole message should delegate to next(e).
 function parseBlocks(text: string, maxColumns?: number): Block[] | null {
@@ -399,7 +453,12 @@ function parseBlocks(text: string, maxColumns?: number): Block[] | null {
         i++
         if (closeRe.test(cur)) break
       }
-      rawBlocks.push({ kind: 'native', lines: blockLines })
+      const parsedList = parseListBlock(blockLines)
+      if (parsedList) {
+        rawBlocks.push(...parsedList)
+      } else {
+        rawBlocks.push({ kind: 'native', lines: blockLines })
+      }
       continue
     }
 
@@ -419,7 +478,12 @@ function parseBlocks(text: string, maxColumns?: number): Block[] | null {
           break
         }
       }
-      rawBlocks.push({ kind: 'native', lines: blockLines })
+      const parsedList = parseListBlock(blockLines)
+      if (parsedList) {
+        rawBlocks.push(...parsedList)
+      } else {
+        rawBlocks.push({ kind: 'native', lines: blockLines })
+      }
       continue
     }
 
@@ -434,7 +498,12 @@ function parseBlocks(text: string, maxColumns?: number): Block[] | null {
         blockLines.push(cur)
         i++
       }
-      rawBlocks.push({ kind: 'native', lines: blockLines })
+      const parsedList = parseListBlock(blockLines)
+      if (parsedList) {
+        rawBlocks.push(...parsedList)
+      } else {
+        rawBlocks.push({ kind: 'native', lines: blockLines })
+      }
       continue
     }
 
@@ -481,7 +550,12 @@ function parseBlocks(text: string, maxColumns?: number): Block[] | null {
         blockLines.push(cur)
         i++
       }
-      rawBlocks.push({ kind: 'native', lines: blockLines })
+      const parsedList = parseListBlock(blockLines)
+      if (parsedList) {
+        rawBlocks.push(...parsedList)
+      } else {
+        rawBlocks.push({ kind: 'native', lines: blockLines })
+      }
       continue
     }
 
@@ -534,7 +608,12 @@ function parseBlocks(text: string, maxColumns?: number): Block[] | null {
           }
         }
       }
-      rawBlocks.push({ kind: 'native', lines: blockLines })
+      const parsedList = parseListBlock(blockLines)
+      if (parsedList) {
+        rawBlocks.push(...parsedList)
+      } else {
+        rawBlocks.push({ kind: 'native', lines: blockLines })
+      }
       continue
     }
 

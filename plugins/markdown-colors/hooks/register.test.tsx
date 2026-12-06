@@ -134,7 +134,9 @@ test('renders mixed messages with colored headings/emphasis and native Markdown 
 
   const mds = await ui.findAll({ type: 'Markdown' })
   const mdText = mds.map(m => m.text).join('\n\n')
-  expect(mdText).toContain('- item one')
+  expect(texts.find(el => el.text === '- ')?.text).toBe('- ')
+  expect(texts.find(el => el.text === 'item one')?.text).toBe('item one')
+  expect(texts.find(el => el.text === 'code' && el.props.color !== undefined)?.props).toMatchObject({ color: '#5eead4' })
   expect(mdText).toContain('```ts')
   expect(mdText).toContain('[docs](https://example.com)')
   expect(texts.find(el => el.text === 'A' && el.props.color !== undefined)?.props).toMatchObject({ color: '#4dd6f0', bold: true })
@@ -475,13 +477,55 @@ test('keeps multiline HTML comments and blocks intact across blank lines', async
   await ui.unmount()
 })
 
+test('colors bold and italic text in ordered and unordered lists while preserving list formatting', async ($, on) => {
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>native</Text> })
+
+  const listMsg = [
+    '- **bold dash** and *italic dash*',
+    '* ***both star***',
+    '+ plain plus with `code`',
+    '1. **first** ordered',
+    '2) *second* ordered',
+    '  - **nested** child',
+    '    10. _deep_ child',
+    '',
+    '- **multiline',
+    '  bold** item',
+  ].join('\n')
+
+  const ui = await $.ui.mount(input(listMsg, { isFirstOfReply: false }))
+  const texts = await ui.findAll({ type: 'Text' })
+
+  for (const marker of ['- ', '* ', '+ ', '1. ', '2) ', '  - ', '    10. ']) {
+    expect(texts.some(el => el.text === marker)).toBe(true)
+  }
+  expect(texts.find(el => el.text === 'bold dash')?.props).toMatchObject({ color: '#ffbf69', bold: true })
+  expect(texts.find(el => el.text === 'italic dash')?.props).toMatchObject({ color: '#b78bff', italic: true })
+  expect(texts.find(el => el.text === 'both star')?.props).toMatchObject({ color: '#b78bff', bold: true, italic: true })
+  expect(texts.find(el => el.text === 'code' && el.props.color !== undefined)?.props).toMatchObject({ color: '#5eead4' })
+  expect(texts.find(el => el.text === 'first')?.props).toMatchObject({ color: '#ffbf69', bold: true })
+  expect(texts.find(el => el.text === 'second')?.props).toMatchObject({ color: '#b78bff', italic: true })
+  expect(texts.find(el => el.text === 'nested')?.props).toMatchObject({ color: '#ffbf69', bold: true })
+  expect(texts.find(el => el.text === 'deep')?.props).toMatchObject({ color: '#b78bff', italic: true })
+  expect(texts.find(el => el.text === 'multiline\n  bold')?.props).toMatchObject({ color: '#ffbf69', bold: true })
+  expect(await ui.find({ type: 'Markdown' })).toBeUndefined()
+  await ui.unmount()
+
+  // Lists with unsupported constructs (links, tasks, unbalanced emphasis) delegate as a whole block.
+  for (const fallbackList of [
+    '1. **bold**\n2. [link](https://example.com)',
+    '- [ ] todo with **bold**',
+    '- **unfinished',
+  ]) {
+    const fb = await $.ui.mount(input(fallbackList))
+    expect((await fb.find({ type: 'Text', text: /native/ }))?.text).toBe('native')
+    await fb.unmount()
+  }
+})
+
 test('unsupported constructs delegate to native rendering', async ($, on) => {
   on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>native</Text> })
   const unsupported = [
-    '- item',
-    '* item',
-    '+ item',
-    '1. item',
     '> quote',
     '    indented code',
     '\ttabbed code',
