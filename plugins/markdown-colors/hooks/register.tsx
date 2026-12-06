@@ -5,15 +5,23 @@ const boldColor = '#ffbf69'
 const italicColor = '#b78bff'
 const codeColor = '#5eead4'
 const pathColor = '#7c9cff'
+const tableHeaderColor = '#4dd6f0'
 
-type Span = { text: string, bold: boolean, italic: boolean, code?: 'code' | 'path', href?: string }
+type Span = { text: string, bold: boolean, italic: boolean, code?: 'code' | 'path', href?: string, isLink?: boolean }
 type Line = { heading: number, spans: Span[] }
+type TableData = {
+  headers: Span[][]
+  rows: Span[][][]
+  alignments: Array<'left' | 'center' | 'right'>
+  colWidths: number[]
+}
 type Block =
   | { kind: 'custom', line: Line }
+  | { kind: 'table', table: TableData }
   | { kind: 'blank' }
   | { kind: 'native', lines: string[] }
 
-const TABLE_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/
+const TABLE_SEP_RE = /^(?=.*\|)\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/
 const LIST_START_RE = /^\s{0,3}(?:[-+*]\s|\d+[.)]\s)/
 const SETEXT_RE = /^\s{0,3}(?:=+|-+)\s*$/
 const THEMATIC_RE = /^\s{0,3}(?:[-*_]\s*){3,}$/
@@ -22,13 +30,19 @@ const INDENTED_FENCE_RE = /^(?: {2,}|\t)\s*(`{3,}|~{3,})/
 const ATX_HEADING_RE = /^(#{1,6}) +(.+?)\s*#*\s*$/
 const HTML_START_RE = /^\s{0,3}<(?:\/?[a-zA-Z]|!--|!\[CDATA\[|\?)/
 
-function isBlockStart(rawLines: string[], idx: number): boolean {
-  const raw = rawLines[idx]!
+function isTableTerminator(raw: string): boolean {
   if (raw.trim() === '') return true
   if (/^(?: {4}|\t)/.test(raw)) return true
   if (FENCE_RE.test(raw) || ATX_HEADING_RE.test(raw) || /^\s{0,3}#{1,6}\s/.test(raw)) return true
-  if (/^\s{0,3}>/.test(raw) || LIST_START_RE.test(raw) || HTML_START_RE.test(raw)) return true
+  if (/^\s{0,3}>/.test(raw) || LIST_START_RE.test(raw)) return true
   if (THEMATIC_RE.test(raw) || SETEXT_RE.test(raw)) return true
+  if (/^\s{0,3}(?:<!--|<\/?(?:pre|script|style|textarea|details|div|table|section|article|blockquote|ul|ol)(?:[\s>]|$))/i.test(raw)) return true
+  return false
+}
+
+function isBlockStart(rawLines: string[], idx: number): boolean {
+  const raw = rawLines[idx]!
+  if (isTableTerminator(raw) || HTML_START_RE.test(raw)) return true
   if (raw.includes('|') && idx + 1 < rawLines.length && TABLE_SEP_RE.test(rawLines[idx + 1]!)) return true
   return false
 }
@@ -74,10 +88,10 @@ function classifyCode(text: string): { kind: 'code' | 'path'; href?: string } {
   return { kind: 'code' }
 }
 
-// Parse an ATX heading body or a full paragraph (possibly multi-line) of
-// plain/emphasis/inline-code text. Returns null on unsupported inline syntax or unbalanced/ambiguous emphasis.
-function parseInlineText(source: string, heading = 0): Line | null {
-  if (heading === 0 && /^\s*(?:[-+*]\s|>|\d+[.)]\s|#{1,6}\s)/.test(source)) return null
+// Parse an ATX heading body, a full paragraph, or (with allowLinks) a table cell.
+// Returns null on unsupported inline syntax or unbalanced/ambiguous emphasis.
+function parseInlineText(source: string, heading = 0, allowLinks = false): Line | null {
+  if (heading === 0 && !allowLinks && /^\s*(?:[-+*]\s|>|\d+[.)]\s|#{1,6}\s)/.test(source)) return null
 
   const spans: Span[] = []
   const stack: Array<{ marker: '*' | '_', count: number }> = []
@@ -115,7 +129,46 @@ function parseInlineText(source: string, heading = 0): Line | null {
       continue
     }
 
-    if (/[\[\]\\|<>~!&]/.test(ch)) return null
+    if (allowLinks && ch === '[') {
+      const openMatch = /^\[([^\[\]]+)\]\(/.exec(source.slice(i))
+      if (!openMatch) return null
+      const urlStart = i + openMatch[0].length
+      let depth = 1
+      let urlEnd = -1
+      for (let k = urlStart; k < source.length; k++) {
+        const u = source[k]!
+        if (/[\s\x00-\x1f\x7f\\<>]/.test(u)) return null
+        if (u === '(') depth++
+        else if (u === ')') {
+          depth--
+          if (depth === 0) {
+            urlEnd = k
+            break
+          }
+        }
+      }
+      if (urlEnd === -1) return null
+      const url = source.slice(urlStart, urlEnd)
+      if (!/^(?:https?:\/\/|file:\/\/).+$/.test(url)) return null
+      if (/^file:\/\//i.test(url) && !/^file:\/\/(?:localhost)?\/(?!\/)/i.test(url)) return null
+      const labelParsed = parseInlineText(openMatch[1]!, 0, false)
+      if (!labelParsed) return null
+      if (i > start) spans.push({ text: source.slice(start, i), bold: isBold(), italic: isItalic() })
+      for (const ls of labelParsed.spans) {
+        spans.push({
+          ...ls,
+          bold: isBold() || ls.bold,
+          italic: isItalic() || ls.italic,
+          href: url,
+          isLink: true,
+        })
+      }
+      i = urlEnd + 1
+      start = i
+      continue
+    }
+
+    if (/[\[\]\\<>~!&]/.test(ch) || (!allowLinks && ch === '|')) return null
     if (ch !== '*' && ch !== '_') { i++; continue }
     const marker = ch
     let end = i
@@ -161,9 +214,168 @@ function parseInlineText(source: string, heading = 0): Line | null {
   return { heading, spans }
 }
 
-// Split a message into custom-colored lines and native <Markdown> blocks.
+function hasOddTrailingBackslashes(str: string, beforeIdx: number): boolean {
+  let count = 0
+  for (let k = beforeIdx - 1; k >= 0 && str[k] === '\\'; k--) count++
+  return count % 2 === 1
+}
+
+const graphemeSegmenter =
+  typeof Intl !== 'undefined' && 'Segmenter' in Intl
+    ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+    : null
+
+function isWideCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0x1100 && cp <= 0x115f) ||
+    cp === 0x2329 || cp === 0x232a ||
+    (cp >= 0x2e80 && cp <= 0x303e) ||
+    (cp >= 0x3040 && cp <= 0x33ff) ||
+    (cp >= 0x3400 && cp <= 0x4dbf) ||
+    (cp >= 0x4e00 && cp <= 0xa4cf) ||
+    (cp >= 0xa960 && cp <= 0xa97f) ||
+    (cp >= 0xac00 && cp <= 0xd7af) ||
+    (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0xfe10 && cp <= 0xfe19) ||
+    (cp >= 0xfe30 && cp <= 0xfe6b) ||
+    (cp >= 0xff01 && cp <= 0xff60) ||
+    (cp >= 0xffe0 && cp <= 0xffe6) ||
+    (cp >= 0x20000 && cp <= 0x3fffd)
+  )
+}
+
+// Compute terminal column width for printable text (supporting NFC/NFD Vietnamese
+// and CJK wide characters). Returns null for emoji/ZWJ/control sequences whose
+// terminal width cannot be proven consistently.
+function displayWidth(text: string): number | null {
+  if (/[\x00-\x1f\x7f]/.test(text)) return null
+  if (/[\u200d\ufe0f]|\p{Extended_Pictographic}|[\u{1f1e6}-\u{1f1ff}]/u.test(text)) return null
+
+  const segments = graphemeSegmenter
+    ? Array.from(graphemeSegmenter.segment(text), s => s.segment)
+    : Array.from(text)
+
+  let width = 0
+  for (const seg of segments) {
+    const stripped = seg.replace(/[\p{M}\p{Cf}]/gu, '')
+    if (!stripped) continue
+    const cp = stripped.codePointAt(0)!
+    width += isWideCodePoint(cp) ? 2 : 1
+  }
+  return width
+}
+
+function splitTableRow(raw: string): string[] | null {
+  let s = raw.trim()
+  if (s.startsWith('|')) s = s.slice(1)
+  if (s.endsWith('|') && !hasOddTrailingBackslashes(s, s.length - 1)) s = s.slice(0, -1)
+
+  const cells: string[] = []
+  let cur = ''
+  let inTicks = 0
+  for (let i = 0; i < s.length;) {
+    const ch = s[i]!
+    if (ch === '`') {
+      let end = i
+      while (s[end] === '`') end++
+      const len = end - i
+      if (inTicks === 0) inTicks = len
+      else if (inTicks === len) inTicks = 0
+      cur += s.slice(i, end)
+      i = end
+      continue
+    }
+    if (ch === '\\' && s[i + 1] === '|') {
+      if (inTicks > 0) return null
+      cur += '|'
+      i += 2
+      continue
+    }
+    if (ch === '\\' && s[i + 1] === '\\') {
+      cur += '\\\\'
+      i += 2
+      continue
+    }
+    if (ch === '|') {
+      cells.push(cur.trim())
+      cur = ''
+      inTicks = 0
+      i++
+      continue
+    }
+    cur += ch
+    i++
+  }
+  cells.push(cur.trim())
+  return cells
+}
+
+function parseTable(lines: string[], maxColumns?: number): TableData | null {
+  if (lines.length < 2) return null
+  const headerRaw = splitTableRow(lines[0]!)
+  const sepRaw = splitTableRow(lines[1]!)
+  if (!headerRaw || !sepRaw || headerRaw.length === 0 || headerRaw.length !== sepRaw.length) return null
+
+  const alignments = sepRaw.map(cell => {
+    if (!/^:?-{3,}:?$/.test(cell)) return null
+    if (cell.startsWith(':') && cell.endsWith(':')) return 'center' as const
+    if (cell.endsWith(':')) return 'right' as const
+    return 'left' as const
+  })
+  if (alignments.some(a => a === null)) return null
+  const validAlignments = alignments as Array<'left' | 'center' | 'right'>
+
+  const headers: Span[][] = []
+  for (const cell of headerRaw) {
+    const parsed = parseInlineText(cell, 0, true)
+    if (!parsed) return null
+    headers.push(parsed.spans)
+  }
+
+  const rows: Span[][][] = []
+  for (const line of lines.slice(2)) {
+    const rawCells = splitTableRow(line)
+    if (!rawCells || rawCells.length > validAlignments.length) return null
+    const row: Span[][] = []
+    for (let c = 0; c < validAlignments.length; c++) {
+      const cell = rawCells[c] ?? ''
+      const parsed = parseInlineText(cell, 0, true)
+      if (!parsed) return null
+      row.push(parsed.spans)
+    }
+    rows.push(row)
+  }
+
+  const spanWidth = (spans: Span[]): number | null => {
+    let total = 0
+    for (const s of spans) {
+      const w = displayWidth(s.text)
+      if (w === null) return null
+      total += w
+    }
+    return total
+  }
+  const colWidths: number[] = []
+  for (let c = 0; c < validAlignments.length; c++) {
+    const hw = spanWidth(headers[c]!)
+    if (hw === null) return null
+    let maxW = Math.max(1, hw)
+    for (const r of rows) {
+      const rw = spanWidth(r[c]!)
+      if (rw === null) return null
+      if (rw > maxW) maxW = rw
+    }
+    colWidths.push(maxW)
+  }
+  const totalWidth = 1 + colWidths.reduce((sum, w) => sum + w + 3, 0)
+  if (maxColumns !== undefined && totalWidth > maxColumns) return null
+
+  return { headers, rows, alignments: validAlignments, colWidths }
+}
+
+// Split a message into custom-colored lines, tables, and native <Markdown> blocks.
 // Returns null when the whole message should delegate to next(e).
-function parseBlocks(text: string): Block[] | null {
+function parseBlocks(text: string, maxColumns?: number): Block[] | null {
   if (!text) return null
   // Cross-block link definitions or footnotes require whole-document resolution.
   if (/^\s{0,3}\[[^\]]+\]:\s*\S/m.test(text) || /\[\^[^\]]+\]/.test(text)) return null
@@ -277,11 +489,16 @@ function parseBlocks(text: string): Block[] | null {
     if (raw.includes('|') && i + 1 < rawLines.length && TABLE_SEP_RE.test(rawLines[i + 1]!)) {
       const blockLines = [raw, rawLines[i + 1]!]
       i += 2
-      while (i < rawLines.length && rawLines[i]!.trim() !== '' && rawLines[i]!.includes('|')) {
+      while (i < rawLines.length && rawLines[i]!.trim() !== '' && rawLines[i]!.includes('|') && !isTableTerminator(rawLines[i]!)) {
         blockLines.push(rawLines[i]!)
         i++
       }
-      rawBlocks.push({ kind: 'native', lines: blockLines })
+      const table = parseTable(blockLines, maxColumns)
+      if (table) {
+        rawBlocks.push({ kind: 'table', table })
+      } else {
+        rawBlocks.push({ kind: 'native', lines: blockLines })
+      }
       continue
     }
 
@@ -368,7 +585,7 @@ function parseBlocks(text: string): Block[] | null {
     }
   }
 
-  if (!rawBlocks.some(b => b.kind === 'custom')) return null
+  if (!rawBlocks.some(b => b.kind === 'custom' || b.kind === 'table')) return null
 
   // Merge adjacent native blocks (and blank lines between them) so native
   // Markdown renders multi-block sections seamlessly.
@@ -400,7 +617,11 @@ function parseBlocks(text: string): Block[] | null {
 export const register: Register = on => {
   on('ui.render', { component: 'AssistantMessage' }, async ($, e, next) => {
     if (e.surface !== 'terminal' || e.props.isSummary) return next(e)
-    const blocks = parseBlocks(e.props.text)
+    const availableColumns =
+      e.viewport?.columns !== undefined
+        ? Math.max(0, e.viewport.columns - (e.props.isFirstOfReply ? 2 : 0))
+        : undefined
+    const blocks = parseBlocks(e.props.text, availableColumns)
     if (!blocks) return next(e)
     const { Box, Text, Markdown, Link } = $.ui.resolve(e)
     const body = (
@@ -408,6 +629,75 @@ export const register: Register = on => {
         {blocks.map((block, blockIdx) => {
           if (block.kind === 'blank') return <Text key={`blank-${blockIdx}`}> </Text>
           if (block.kind === 'native') return <Markdown key={`md-${blockIdx}`} text={block.lines.join('\n')} />
+          if (block.kind === 'table') {
+            const { headers, rows, alignments, colWidths } = block.table
+            const topBorder = `┌${colWidths.map(w => '─'.repeat(w + 2)).join('┬')}┐`
+            const midBorder = `├${colWidths.map(w => '─'.repeat(w + 2)).join('┼')}┤`
+            const botBorder = `└${colWidths.map(w => '─'.repeat(w + 2)).join('┴')}┘`
+            const renderCell = (spans: Span[], colIdx: number, rowKey: string, isHeader: boolean) => {
+              const vis = spans.reduce((s, sp) => s + (displayWidth(sp.text) ?? sp.text.length), 0)
+              const pad = Math.max(0, colWidths[colIdx]! - vis)
+              const align = alignments[colIdx]!
+              const leftPad = align === 'right' ? pad : align === 'center' ? Math.floor(pad / 2) : 0
+              const rightPad = pad - leftPad
+              return (
+                <Text key={`${rowKey}-c${colIdx}`}>
+                  {leftPad > 0 ? ' '.repeat(leftPad) : null}
+                  {spans.map((span, spIdx) => {
+                    const color = isHeader
+                      ? tableHeaderColor
+                      : span.code === 'path' || span.isLink
+                        ? pathColor
+                        : span.code === 'code'
+                          ? codeColor
+                          : span.italic
+                            ? italicColor
+                            : span.bold
+                              ? boldColor
+                              : undefined
+                    const node = (
+                      <Text
+                        key={`${rowKey}-c${colIdx}-s${spIdx}`}
+                        color={color}
+                        bold={isHeader || span.bold || undefined}
+                        italic={span.italic || undefined}
+                        underline={span.isLink || undefined}
+                      >
+                        {span.text}
+                      </Text>
+                    )
+                    return span.href ? (
+                      <Link key={`${rowKey}-c${colIdx}-l${spIdx}`} href={span.href}>
+                        {node}
+                      </Link>
+                    ) : node
+                  })}
+                  {rightPad > 0 ? ' '.repeat(rightPad) : null}
+                </Text>
+              )
+            }
+            const renderRow = (cells: Span[][], rowKey: string, isHeader: boolean) => (
+              <Text key={rowKey}>
+                <Text dimColor>│ </Text>
+                {cells.map((cell, colIdx) => (
+                  <Text key={`${rowKey}-wrap-${colIdx}`}>
+                    {colIdx > 0 ? <Text dimColor> │ </Text> : null}
+                    {renderCell(cell, colIdx, rowKey, isHeader)}
+                  </Text>
+                ))}
+                <Text dimColor> │</Text>
+              </Text>
+            )
+            return (
+              <Box key={`table-${blockIdx}`} flexDirection="column">
+                <Text key={`t-${blockIdx}-top`} dimColor>{topBorder}</Text>
+                {renderRow(headers, `t-${blockIdx}-hdr`, true)}
+                {rows.length > 0 ? <Text key={`t-${blockIdx}-mid`} dimColor>{midBorder}</Text> : null}
+                {rows.map((row, rowIdx) => renderRow(row, `t-${blockIdx}-r${rowIdx}`, false))}
+                <Text key={`t-${blockIdx}-bot`} dimColor>{botBorder}</Text>
+              </Box>
+            )
+          }
           const { line } = block
           return (
             <Text
