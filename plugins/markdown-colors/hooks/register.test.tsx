@@ -132,11 +132,113 @@ test('renders mixed messages with colored headings/emphasis and native Markdown 
   expect(texts.find(el => el.text === 'bold')?.props).toMatchObject({ color: '#ffbf69', bold: true })
   expect(texts.find(el => el.text === 'italic')?.props).toMatchObject({ color: '#b78bff', italic: true })
 
-  const md = await ui.find({ type: 'Markdown' })
-  expect(md?.text).toContain('- item one')
-  expect(md?.text).toContain('```ts')
-  expect(md?.text).toContain('| A | B |')
-  expect(md?.text).toContain('[docs](https://example.com)')
+  const mds = await ui.findAll({ type: 'Markdown' })
+  const mdText = mds.map(m => m.text).join('\n\n')
+  expect(mdText).toContain('- item one')
+  expect(mdText).toContain('```ts')
+  expect(mdText).toContain('[docs](https://example.com)')
+  expect(texts.find(el => el.text === 'A' && el.props.color !== undefined)?.props).toMatchObject({ color: '#4dd6f0', bold: true })
+  expect(texts.find(el => el.text === 'B' && el.props.color !== undefined)?.props).toMatchObject({ color: '#4dd6f0', bold: true })
+  await ui.unmount()
+})
+
+test('colors Markdown table headers cyan while preserving alignment, content, and links', async ($, on) => {
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>native</Text> })
+
+  const table = [
+    '| Name | Align | Link |',
+    '| :--- | :---: | ---: |',
+    '| `foo` | **mid** | right |',
+    '| `bar` | x | [docs](https://example.com) |',
+  ].join('\n')
+
+  const ui = await $.ui.mount(input(table))
+  const texts = await ui.findAll({ type: 'Text' })
+  for (const hdr of ['Name', 'Align', 'Link']) {
+    expect(texts.find(el => el.text === hdr && el.props.color !== undefined)?.props).toMatchObject({ color: '#4dd6f0', bold: true })
+  }
+  expect(texts.find(el => el.text === 'foo' && el.props.color !== undefined)?.props).toMatchObject({ color: '#5eead4' })
+  expect(texts.find(el => el.text === 'mid' && el.props.color !== undefined)?.props).toMatchObject({ color: '#ffbf69', bold: true })
+  expect(texts.find(el => el.text === 'docs' && el.props.color !== undefined)?.props).toMatchObject({ color: '#7c9cff', underline: true })
+  expect((await ui.findAll({ type: 'Link' })).map(l => l.props.href)).toEqual(['https://example.com'])
+
+  // Box-drawing rows without Link nodes should have identical character width.
+  const rows = texts.filter(el => el.text.startsWith('┌') || el.text.startsWith('├') || el.text.startsWith('└') || (el.text.startsWith('│ ') && el.text.endsWith('│') && !el.text.includes('bar')))
+  expect(rows).toHaveLength(5)
+  const widths = new Set(rows.map(r => r.text.length))
+  expect(widths.size).toBe(1)
+  await ui.unmount()
+
+  // Tables with unsupported cell HTML delegate to native rendering.
+  const htmlTable = await $.ui.mount(input('a | b\n---|---\n<br> | d'))
+  expect((await htmlTable.find({ type: 'Text', text: /native/ }))?.text).toBe('native')
+  await htmlTable.unmount()
+})
+
+test('table handles Vietnamese NFC/NFD, CJK widths, first-reply 2-column prefix overflow, extra cells, escaped pipes, formatted links, and block boundaries', async ($, on) => {
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>native</Text> })
+
+  for (const fallbackTable of [
+    '| Col | Val |\n| --- | --- |\n| 🚀 | ok |',
+    '| A | B |\n| --- | --- |\n| 1 | 2 | 3 |',
+    '| A |\n| --- |\n| [unc](file://server/share/file.txt) |',
+    '| A |\n| --- |\n| `a\\|b` |',
+  ]) {
+    const ui = await $.ui.mount(input(fallbackTable))
+    expect((await ui.find({ type: 'Text', text: /native/ }))?.text).toBe('native')
+    await ui.unmount()
+  }
+
+  // Vietnamese NFC and NFD combining marks + CJK wide characters render with cyan headers and accurate padding.
+  const unicodeTable = [
+    '| Tên | Ngôn |',
+    '| --- | --- |',
+    '| Tiếng | 中文 |',
+    '| e\u0301 | ok |',
+  ].join('\n')
+  const uni = await $.ui.mount(input(unicodeTable))
+  const uniTexts = await uni.findAll({ type: 'Text' })
+  expect(uniTexts.find(el => el.text === 'Tên' && el.props.color !== undefined)?.props).toMatchObject({ color: '#4dd6f0', bold: true })
+  expect(uniTexts.find(el => el.text === 'Ngôn' && el.props.color !== undefined)?.props).toMatchObject({ color: '#4dd6f0', bold: true })
+  // 'Tiếng' is 5 cols, 'Ngôn' is 4 cols, '中文' is 4 cols -> top border: ┌───────┬──────┐
+  expect(uniTexts.find(el => el.text.startsWith('┌'))?.text).toBe('┌───────┬──────┐')
+  await uni.unmount()
+
+  // First-reply '● ' prefix consumes 2 columns: 14-wide table fits in 15 cols only when isFirstOfReply is false.
+  const exactTable = '| Name | Val |\n| --- | --- |\n| abcd | xyz |' // totalWidth = 14
+  const fitsCont = await $.ui.mount({
+    plugin: 'markdown-colors',
+    component: 'AssistantMessage',
+    surface: 'terminal',
+    viewport: { columns: 15, rows: 24 },
+    props: { text: exactTable, isFirstOfReply: false },
+  })
+  expect((await fitsCont.findAll({ type: 'Text' })).find(el => el.text === 'Name' && el.props.color !== undefined)?.props).toMatchObject({ color: '#4dd6f0', bold: true })
+  await fitsCont.unmount()
+
+  const overflowsFirst = await $.ui.mount({
+    plugin: 'markdown-colors',
+    component: 'AssistantMessage',
+    surface: 'terminal',
+    viewport: { columns: 15, rows: 24 },
+    props: { text: exactTable, isFirstOfReply: true },
+  })
+  expect((await overflowsFirst.find({ type: 'Text', text: /native/ }))?.text).toBe('native')
+  await overflowsFirst.unmount()
+
+  // Escaped pipes, formatted link labels, and adjacent heading with pipe.
+  const complex = [
+    '| Key | Link |',
+    '| --- | --- |',
+    '| a \\| b | [**docs**](https://example.com) |',
+    '# Heading | pipe',
+  ].join('\n')
+  const ui = await $.ui.mount(input(complex))
+  const texts = await ui.findAll({ type: 'Text' })
+  expect(texts.find(el => el.text === 'a | b')?.text).toBe('a | b')
+  expect(texts.find(el => el.text === 'docs' && el.props.bold)?.props).toMatchObject({ color: '#7c9cff', bold: true, underline: true })
+  expect(texts.find(el => el.text === 'Heading | pipe')).toBeUndefined()
+  expect((await ui.find({ type: 'Markdown' }))?.text).toBe('# Heading | pipe')
   await ui.unmount()
 })
 
@@ -300,7 +402,6 @@ test('unsupported constructs delegate to native rendering', async ($, on) => {
     'Heading\n==',
     'Heading\n--',
     'Heading\n---',
-    'a | b\n---|---\nc | d',
     '[link](https://example.com)',
     '```js\n**code**\n```',
   ]
